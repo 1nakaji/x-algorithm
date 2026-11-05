@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>X（旧Twitter）アルゴリズム完全解説</title>
+    <style>
+        @page {
+            size: A4;
+            margin: 20mm;
+        }
+        body {
+            font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", "Meiryo", sans-serif;
+            line-height: 1.8;
+            color: #333;
+            max-width: 210mm;
+            margin: 0 auto;
+            padding: 20px;
+            font-size: 11pt;
+        }
+        h1 {
+            color: #1da1f2;
+            border-bottom: 3px solid #1da1f2;
+            padding-bottom: 10px;
+            font-size: 24pt;
+        }
+        h2 {
+            color: #14171a;
+            border-bottom: 2px solid #e1e8ed;
+            padding-bottom: 8px;
+            margin-top: 30px;
+            font-size: 18pt;
+        }
+        h3 {
+            color: #657786;
+            margin-top: 25px;
+            font-size: 14pt;
+        }
+        table {
+            border-collapse: collapse;
+            width: 100%;
+            margin: 15px 0;
+            font-size: 10pt;
+        }
+        th, td {
+            border: 1px solid #e1e8ed;
+            padding: 10px 12px;
+            text-align: left;
+        }
+        th {
+            background-color: #f5f8fa;
+            font-weight: bold;
+        }
+        tr:nth-child(even) {
+            background-color: #fafbfc;
+        }
+        code {
+            background-color: #f5f8fa;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-family: "SF Mono", "Monaco", "Inconsolata", "Fira Code", monospace;
+            font-size: 10pt;
+        }
+        pre {
+            background-color: #282c34;
+            color: #abb2bf;
+            padding: 15px;
+            border-radius: 5px;
+            overflow-x: auto;
+            font-size: 9pt;
+            line-height: 1.5;
+        }
+        pre code {
+            background-color: transparent;
+            padding: 0;
+            color: inherit;
+        }
+        blockquote {
+            border-left: 4px solid #1da1f2;
+            margin: 15px 0;
+            padding: 10px 20px;
+            background-color: #f5f8fa;
+        }
+        ul, ol {
+            padding-left: 25px;
+        }
+        li {
+            margin: 5px 0;
+        }
+        hr {
+            border: none;
+            border-top: 2px solid #e1e8ed;
+            margin: 30px 0;
+        }
+        strong {
+            color: #14171a;
+        }
+        .checklist {
+            list-style: none;
+            padding-left: 0;
+        }
+        .checklist li {
+            padding-left: 25px;
+            position: relative;
+        }
+        .checklist li:before {
+            content: "☐";
+            position: absolute;
+            left: 0;
+        }
+        @media print {
+            body {
+                print-color-adjust: exact;
+                -webkit-print-color-adjust: exact;
+            }
+            pre {
+                white-space: pre-wrap;
+                word-wrap: break-word;
+            }
+        }
+    </style>
+</head>
+<body>
+<h1 id="xtwitter">X（旧Twitter）アルゴリズム完全解説</h1>
+<h2 id="_1">はじめに</h2>
+<p>X（旧Twitter）の「おすすめ」フィードがどのように動いているか、オープンソース化されたコードを分析しました。<strong>フォロワーを増やしたい方</strong>に向けて、アルゴリズムの仕組みと具体的な攻略法をまとめます。</p>
+<hr />
+<h2 id="1">1. アルゴリズムの基本的な仕組み</h2>
+<h3 id="_2">あなたのタイムラインはこう作られる</h3>
+<pre class="codehilite"><code>┌─────────────────────────────────────────────────────────────┐
+│                  あなたのフィード作成フロー                    │
+├─────────────────────────────────────────────────────────────┤
+│                                                             │
+│  ① あなたの行動履歴を分析                                    │
+│     └─ 過去にいいね・RT・リプライした投稿から興味を推測         │
+│                         ↓                                   │
+│  ② 候補の投稿を収集                                          │
+│     ├─ フォロー中アカウントの投稿（Thunder）                   │
+│     └─ AIが発見したおすすめ投稿（Phoenix Retrieval）           │
+│                         ↓                                   │
+│  ③ 各投稿のスコアを計算（4段階）                               │
+│     └─ 「あなたがこの投稿に反応する確率」を19項目で予測         │
+│                         ↓                                   │
+│  ④ スコア順に並べて表示                                       │
+│                                                             │
+└─────────────────────────────────────────────────────────────┘
+</code></pre>
+
+<h3 id="ai">ポイント：AIがすべてを判断</h3>
+<p>Xは <strong>Grok（グロック）</strong> というAIモデルを使って、あなたが各投稿に対して取るであろう行動を予測しています。手動で設定されたルールではなく、<strong>AIが過去のデータから学習</strong>して判断します。</p>
+<hr />
+<h2 id="2">2. スコアの計算方法</h2>
+<h3 id="ai19">AIが予測する19の行動</h3>
+<p>各投稿に対して、以下の確率をAIが予測します：</p>
+<table>
+<thead>
+<tr>
+<th>カテゴリ</th>
+<th>予測する行動</th>
+<th>影響</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>高評価</strong></td>
+<td>いいね（favorite）、リプライ、RT、引用RT</td>
+<td>⬆️ スコア上昇</td>
+</tr>
+<tr>
+<td><strong>関心</strong></td>
+<td>クリック、プロフィール閲覧、画像拡大、引用RTクリック</td>
+<td>⬆️ スコア上昇</td>
+</tr>
+<tr>
+<td><strong>動画</strong></td>
+<td>動画視聴（VQV: Video Quality View）</td>
+<td>⬆️ スコア上昇</td>
+</tr>
+<tr>
+<td><strong>滞在</strong></td>
+<td>滞在確率（dwell_score）、滞在時間（dwell_time）</td>
+<td>⬆️ スコア上昇</td>
+</tr>
+<tr>
+<td><strong>シェア</strong></td>
+<td>シェア、DMでシェア、リンクコピー</td>
+<td>⬆️ スコア上昇</td>
+</tr>
+<tr>
+<td><strong>フォロー</strong></td>
+<td>投稿者をフォロー</td>
+<td>⬆️ スコア上昇</td>
+</tr>
+<tr>
+<td><strong>拒否</strong></td>
+<td>興味なし、ミュート、ブロック、通報</td>
+<td>⬇️ スコア低下</td>
+</tr>
+</tbody>
+</table>
+<h3 id="4">スコアリングの4段階プロセス</h3>
+<p>コードを確認すると、スコアは以下の4段階で計算されます：</p>
+<pre class="codehilite"><code>┌─────────────────────────────────────────────────────────────┐
+│                    スコアリング4段階                          │
+├─────────────────────────────────────────────────────────────┤
+│                                                             │
+│  ① Phoenix Scorer（AI予測）                                  │
+│     └─ Grokモデルが19種類のアクション確率を予測               │
+│                         ↓                                   │
+│  ② Weighted Scorer（重み付け）                               │
+│     └─ 各確率に重みを掛けて合計スコアを計算                    │
+│     └─ ネガティブアクションは負の重み                         │
+│                         ↓                                   │
+│  ③ Author Diversity Scorer（著者多様性）                     │
+│     └─ 同じ著者の投稿が連続するとスコアを減衰                  │
+│                         ↓                                   │
+│  ④ OON Scorer（Out-of-Network調整）                         │
+│     └─ フォロー外の投稿のスコアを調整（優先度を下げる）         │
+│                                                             │
+└─────────────────────────────────────────────────────────────┘
+</code></pre>
+
+<h3 id="_3">最終スコアの計算式</h3>
+<pre class="codehilite"><code>基本スコア = Σ (ポジティブ確率 × 正の重み) - Σ (ネガティブ確率 × 負の重み)
+    ↓
+著者多様性調整 = 基本スコア × 減衰係数（同一著者の2回目以降は減衰）
+    ↓
+最終スコア = 著者多様性調整 × OON係数（フォロー外なら低下）
+</code></pre>
+
+<p><strong>重要</strong>: ネガティブな反応（ブロック・ミュート・通報）が予測されると、スコアが<strong>大幅に下がる</strong></p>
+<hr />
+<h2 id="3-10">3. フォロワーを増やす10の攻略法</h2>
+<h3 id="1rt">攻略法①：リプライ・RTを誘発する</h3>
+<pre class="codehilite"><code>┌────────────────────────────────────────┐
+│  💡 効果的な投稿例                       │
+├────────────────────────────────────────┤
+│  ✅ 質問を投げかける                     │
+│     「〇〇についてどう思いますか？」       │
+│                                        │
+│  ✅ 議論を促す意見を述べる               │
+│     「実は〇〇は△△だと考えています」     │
+│                                        │
+│  ✅ RT特典を用意する                    │
+│     「RTした方に〇〇をプレゼント」        │
+└────────────────────────────────────────┘
+</code></pre>
+
+<h3 id="2_1">攻略法②：滞在時間を伸ばす</h3>
+<p>AIは「投稿を見ている時間」を2つの指標で測定しています：
+- <strong>dwell_score</strong>: 一定時間以上滞在したかどうか（確率）
+- <strong>dwell_time</strong>: 実際の滞在時間（連続値）</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>効果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>スレッド（連続投稿）</td>
+<td>複数の投稿を読ませる</td>
+</tr>
+<tr>
+<td>画像・動画を添付</td>
+<td>閲覧時間が伸びる</td>
+</tr>
+<tr>
+<td>長文で読み応えのある内容</td>
+<td>じっくり読まれる</td>
+</tr>
+<tr>
+<td>「続きはリプ欄で」形式</td>
+<td>展開を促す</td>
+</tr>
+</tbody>
+</table>
+<h3 id="3">攻略法③：動画は「一定時間以上」が重要</h3>
+<pre class="codehilite"><code>動画スコア（VQV: Video Quality View）の条件：
+  MIN_VIDEO_DURATION_MS 以上の長さが必要（具体的な値は非公開）
+
+短すぎる動画 → 動画ボーナスなし
+適切な長さの動画 → 動画ボーナスあり ⬆️
+</code></pre>
+
+<p><strong>推奨</strong>: 数秒の動画より、<strong>15秒〜1分程度</strong>の動画が効果的</p>
+<h3 id="4_1">攻略法④：ネガティブ反応を絶対に避ける</h3>
+<p><strong>これらは致命的</strong>:
+- ❌ スパム的な連投
+- ❌ 攻撃的・不快なコンテンツ
+- ❌ クリックベイト（釣りタイトル）
+- ❌ 過度な自己宣伝</p>
+<p>ブロック・ミュート・通報される投稿は、<strong>AIがそのパターンを学習</strong>して、同じような投稿を他のユーザーにも表示しなくなります。</p>
+<h3 id="5">攻略法⑤：フォロワー外にリーチする</h3>
+<p>Xのアルゴリズムは2種類の投稿を表示します：</p>
+<table>
+<thead>
+<tr>
+<th>種類</th>
+<th>ソース</th>
+<th>優先度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>In-Network</strong></td>
+<td>Thunder（フォロー中＋自分の投稿）</td>
+<td>高い</td>
+</tr>
+<tr>
+<td><strong>Out-of-Network</strong></td>
+<td>Phoenix Retrieval（AIが発見）</td>
+<td>やや低い（OON_WEIGHT_FACTORで調整）</td>
+</tr>
+</tbody>
+</table>
+<p><strong>フォロワーを増やすには Out-of-Network で発見されることが重要！</strong></p>
+<pre class="codehilite"><code>Out-of-Networkで発見されやすくする方法：
+  ✅ トレンドのハッシュタグを使う
+  ✅ 話題のトピックに言及する
+  ✅ 特定分野で一貫した発信をする
+  ✅ エンゲージメント率の高い投稿を作る
+</code></pre>
+
+<p><strong>補足</strong>: Phoenix Retrievalは、あなたのエンゲージメント履歴と似た行動パターンを持つユーザーがよく反応している投稿を、Two-Towerモデルで見つけ出します。</p>
+<h3 id="6">攻略法⑥：プロフィールクリックを促す</h3>
+<p><code>profile_click_score</code>（プロフィールクリック確率）は重要な指標です。</p>
+<pre class="codehilite"><code>プロフィールクリック → フォローの可能性大
+
+効果的な方法：
+  ✅ 「プロフィールに詳細あり」と誘導
+  ✅ 投稿で専門性をアピール
+  ✅ 続きが気になる情報を小出しに
+</code></pre>
+
+<h3 id="7">攻略法⑦：投稿頻度を最適化する</h3>
+<p><strong>Author Diversity Scorer（著者多様性スコアラー）</strong> の仕組み：</p>
+<pre class="codehilite"><code>同じ人の投稿が連続 → スコアが減衰
+
+計算式: multiplier = (1.0 - floor) × decay_factor^position + floor
+
+1投稿目（position=0）: 100%のスコア
+2投稿目（position=1）: 減衰係数分だけ低下
+3投稿目（position=2）: さらに減衰
+   ︙
+最終的にfloor（最低値）で下げ止まり
+</code></pre>
+
+<p><strong>推奨</strong>:
+- 1日に大量投稿するより、<strong>時間を空けて投稿</strong>
+- 量より<strong>質を重視</strong></p>
+<h3 id="8">攻略法⑧：古い投稿は表示されない</h3>
+<pre class="codehilite"><code>Age Filter（年齢フィルター）：
+  MAX_POST_AGE より古い投稿 → 自動的に除外
+  ※ 投稿IDからSnowflake形式で作成時刻を算出
+</code></pre>
+
+<p><strong>つまり</strong>: 過去の名投稿は埋もれる。<strong>継続的に新しい投稿</strong>が必要</p>
+<p><strong>補足</strong>: Thunderは投稿を<strong>新しい順（created_at降順）</strong>でソートして返します。新鮮なコンテンツが有利です。</p>
+<h3 id="9">攻略法⑨：シェアされやすいコンテンツを作る</h3>
+<p>シェア関連のスコア：
+- <code>share_score</code>: 一般的なシェア
+- <code>share_via_dm_score</code>: DMでシェア
+- <code>share_via_copy_link_score</code>: リンクコピー</p>
+<pre class="codehilite"><code>シェアされやすいコンテンツ：
+  ✅ 有益な情報・ノウハウ
+  ✅ 面白い・笑える内容
+  ✅ 共感できるストーリー
+  ✅ 議論を呼ぶ意見
+</code></pre>
+
+<h3 id="10">攻略法⑩：一貫したテーマで発信する</h3>
+<p>AIはあなたの<strong>過去のエンゲージメント履歴（最大128件）</strong>を分析します。</p>
+<pre class="codehilite"><code>一貫性のあるアカウント：
+  ✅ 特定分野に興味あるフォロワーが集まる
+  ✅ AIが適切なユーザーに推薦しやすい
+  ✅ Out-of-Networkでも発見されやすい
+
+バラバラなアカウント：
+  ❌ ターゲットが曖昧
+  ❌ AIが推薦先を判断しにくい
+</code></pre>
+
+<hr />
+<h2 id="4_2">4. アルゴリズムが除外する投稿</h2>
+<h3 id="pre-scoring">Pre-Scoringフィルター（スコア計算前）</h3>
+<p>以下の投稿はスコア計算前に自動的に除外されます：</p>
+<table>
+<thead>
+<tr>
+<th>フィルター</th>
+<th>内容</th>
+<th>詳細</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DropDuplicatesFilter</td>
+<td>同じ投稿ID</td>
+<td>重複を排除</td>
+</tr>
+<tr>
+<td>CoreDataHydrationFilter</td>
+<td>メタデータ取得失敗</td>
+<td>情報が取れなかった投稿</td>
+</tr>
+<tr>
+<td>AgeFilter</td>
+<td>古すぎる投稿</td>
+<td>MAX_POST_AGEより古い</td>
+</tr>
+<tr>
+<td>SelfTweetFilter</td>
+<td>自分自身の投稿</td>
+<td>自分のFYFには表示しない</td>
+</tr>
+<tr>
+<td>RetweetDeduplicationFilter</td>
+<td>同じ内容のRT</td>
+<td>オリジナルが先に来るとRTは除外</td>
+</tr>
+<tr>
+<td>IneligibleSubscriptionFilter</td>
+<td>アクセス権のない有料投稿</td>
+<td>サブスク未加入</td>
+</tr>
+<tr>
+<td>PreviouslySeenPostsFilter</td>
+<td>すでに見た投稿</td>
+<td>Bloom Filter + seen_idsで判定</td>
+</tr>
+<tr>
+<td>PreviouslyServedPostsFilter</td>
+<td>セッション内で配信済み</td>
+<td>served_idsで判定</td>
+</tr>
+<tr>
+<td>MutedKeywordFilter</td>
+<td>ミュートキーワードを含む</td>
+<td>テキストをトークン化して判定</td>
+</tr>
+<tr>
+<td>AuthorSocialgraphFilter</td>
+<td>ブロック・ミュート中の人</td>
+<td>blocked_user_ids, muted_user_ids</td>
+</tr>
+</tbody>
+</table>
+<h3 id="post-selection">Post-Selectionフィルター（選択後）</h3>
+<table>
+<thead>
+<tr>
+<th>フィルター</th>
+<th>内容</th>
+<th>詳細</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>VFFilter</td>
+<td>安全性フィルター</td>
+<td>スパム・暴力・不適切な投稿を削除</td>
+</tr>
+<tr>
+<td>DedupConversationFilter</td>
+<td>会話スレッドの重複</td>
+<td>同じ会話の複数ブランチを排除</td>
+</tr>
+</tbody>
+</table>
+<h3 id="_4">リツイートの重複排除の詳細</h3>
+<pre class="codehilite"><code>RetweetDeduplicationFilter の動作：
+
+1. オリジナル投稿Aが先に処理される → 表示
+2. AのリツイートBが来る → Aと同じ内容なので除外
+3. AのリツイートCが来る → 同様に除外
+
+※ リツイートが先に来た場合、そのリツイートは表示され、
+   後から来るオリジナルや他のリツイートは除外される
+</code></pre>
+
+<hr />
+<h2 id="5_1">5. まとめ：フォロワーを増やすチェックリスト</h2>
+<h3 id="_5">投稿前チェック</h3>
+<ul>
+<li>[ ] リプライ・RTしたくなる内容か？</li>
+<li>[ ] 画像・動画を含めているか？</li>
+<li>[ ] 滞在時間が伸びる工夫はあるか？</li>
+<li>[ ] ネガティブ反応を誘発しないか？</li>
+<li>[ ] 専門性・一貫性があるか？</li>
+</ul>
+<h3 id="_6">継続的な改善</h3>
+<ul>
+<li>[ ] 投稿の間隔を適切に空けているか？</li>
+<li>[ ] トレンドやハッシュタグを活用しているか？</li>
+<li>[ ] プロフィールへの導線を作っているか？</li>
+<li>[ ] エンゲージメント率を分析しているか？</li>
+</ul>
+<hr />
+<h2 id="6_1">6. 技術的な補足（興味ある方向け）</h2>
+<h3 id="ai_1">使用されているAI技術</h3>
+<table>
+<thead>
+<tr>
+<th>技術</th>
+<th>説明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Grok Transformer</strong></td>
+<td>xAI社が開発したAIモデル。RMSNorm、Rotary Embedding (RoPE)、Multi-Head Attention を使用</td>
+</tr>
+<tr>
+<td><strong>Two-Tower Model</strong></td>
+<td>ユーザーと投稿を別々にベクトル化し、ドット積で類似度を計算</td>
+</tr>
+<tr>
+<td><strong>Hash-Based Embeddings</strong></td>
+<td>ユーザーID、投稿ID、著者IDをハッシュ化して埋め込みを取得（複数ハッシュ関数を使用）</td>
+</tr>
+</tbody>
+</table>
+<h3 id="_7">システム構成</h3>
+<pre class="codehilite"><code>┌─────────────────────────────────────────────────────────────┐
+│                     Home Mixer                               │
+│              （全体を統括するオーケストレーター）               │
+├─────────────────────────────────────────────────────────────┤
+│                                                             │
+│  Query Hydrators（クエリ情報の取得）                          │
+│  ├─ UserActionSeqQueryHydrator: エンゲージメント履歴取得      │
+│  └─ UserFeaturesQueryHydrator: フォローリスト・ミュート設定等   │
+│                                                             │
+│  Sources（候補取得）                                          │
+│  ├─ Thunder: In-Network投稿（Kafkaからリアルタイム取り込み）   │
+│  └─ Phoenix Retrieval: Out-of-Network投稿（Two-Tower検索）    │
+│                                                             │
+│  Hydrators（候補情報の付加）                                   │
+│  ├─ InNetworkCandidateHydrator: フォロー関係の判定            │
+│  ├─ CoreDataCandidateHydrator: 投稿メタデータ                │
+│  ├─ VideoDurationCandidateHydrator: 動画の長さ               │
+│  ├─ SubscriptionHydrator: サブスク情報                       │
+│  └─ GizmoduckCandidateHydrator: 著者情報（フォロワー数等）     │
+│                                                             │
+│  Scorers（スコア計算）                                        │
+│  ├─ Phoenix Scorer: Grokモデルで19アクションの確率予測        │
+│  ├─ Weighted Scorer: 重み付けスコア計算                       │
+│  ├─ Author Diversity Scorer: 著者多様性の減衰                 │
+│  └─ OON Scorer: Out-of-Network調整                          │
+│                                                             │
+│  Selector: TopKScoreSelector（上位K件を選択）                 │
+│                                                             │
+└─────────────────────────────────────────────────────────────┘
+</code></pre>
+
+<h3 id="candidate-isolation">Candidate Isolation（候補分離）の詳細</h3>
+<p>ランキング時、各投稿は<strong>独立して</strong>スコアが計算されます。これはAttention Maskの設計によって実現されています：</p>
+<pre class="codehilite"><code>Attention Mask の構造:
+
+         Keys（注意を向ける先）
+         ───────────────────────────────────────▶
+         │ User │  History (履歴)  │ Candidates (候補)  │
+    ┌────┼──────┼──────────────────┼────────────────────┤
+    │ U  │  ✓   │  ✓  ✓  ✓  ✓  ✓  │  ✗  ✗  ✗  ✗  ✗    │
+Q   ├────┼──────┼──────────────────┼────────────────────┤
+u   │ H  │  ✓   │  ✓  ✓  ✓  ✓  ✓  │  ✗  ✗  ✗  ✗  ✗    │
+e   │ i  │  ✓   │  ✓  ✓  ✓  ✓  ✓  │  ✗  ✗  ✗  ✗  ✗    │
+r   │ s  │  ✓   │  ✓  ✓  ✓  ✓  ✓  │  ✗  ✗  ✗  ✗  ✗    │
+y   ├────┼──────┼──────────────────┼────────────────────┤
+│   │ C  │  ✓   │  ✓  ✓  ✓  ✓  ✓  │  ✓  ✗  ✗  ✗  ✗    │
+▼   │ a  │  ✓   │  ✓  ✓  ✓  ✓  ✓  │  ✗  ✓  ✗  ✗  ✗    │
+    │ n  │  ✓   │  ✓  ✓  ✓  ✓  ✓  │  ✗  ✗  ✓  ✗  ✗    │
+    │ d  │  ✓   │  ✓  ✓  ✓  ✓  ✓  │  ✗  ✗  ✗  ✓  ✗    │
+    └────┴──────┴──────────────────┴────────────────────┘
+
+✓ = 注意可能   ✗ = 注意不可（マスク）
+
+- User/History同士: 双方向に注意可能
+- Candidates → User/History: 注意可能
+- Candidates → Candidates: 自分自身のみ注意可能（他の候補には注意不可）
+</code></pre>
+
+<p>これにより：
+- 各候補のスコアは、バッチ内の他の候補に影響されない
+- スコアの一貫性が保たれる
+- キャッシュが可能になり高速化</p>
+<h3 id="_8">非公開のパラメータ</h3>
+<p>以下のパラメータは<code>params</code>モジュールに定義されていますが、セキュリティ上の理由で具体的な値は非公開です：</p>
+<ul>
+<li><code>FAVORITE_WEIGHT</code>, <code>REPLY_WEIGHT</code>, <code>RETWEET_WEIGHT</code> 等の重み</li>
+<li><code>MIN_VIDEO_DURATION_MS</code>（動画ボーナスの最低長さ）</li>
+<li><code>OON_WEIGHT_FACTOR</code>（Out-of-Networkの調整係数）</li>
+<li><code>AUTHOR_DIVERSITY_DECAY</code>, <code>AUTHOR_DIVERSITY_FLOOR</code></li>
+<li><code>MAX_POST_AGE</code>（投稿の最大年齢）</li>
+<li><code>PHOENIX_MAX_RESULTS</code>, <code>THUNDER_MAX_RESULTS</code>（取得件数）</li>
+<li><code>RESULT_SIZE</code>（最終的な返却件数）</li>
+</ul>
+<hr />
+<h2 id="_9">おわりに</h2>
+<p>Xのアルゴリズムは<strong>AIベースの予測システム</strong>です。手動ルールではなく、ユーザーの行動パターンから学習して最適化されています。</p>
+<p><strong>最も重要なこと</strong>:
+1. <strong>価値あるコンテンツ</strong>を継続的に投稿する
+2. <strong>エンゲージメント</strong>（反応）を促す工夫をする
+3. <strong>ネガティブ反応</strong>を避ける
+4. <strong>一貫性</strong>を持って特定分野で発信する</p>
+<p>アルゴリズムを理解した上で、<strong>本質的に価値のあるコンテンツ</strong>を作ることが、フォロワー増加の近道です。</p>
+<hr />
+<h2 id="_10">補足：コード分析で確認した事実</h2>
+<p>本ドキュメントは以下のソースコードを直接分析して作成しました：</p>
+<table>
+<thead>
+<tr>
+<th>ファイル</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>home-mixer/candidate_pipeline/phoenix_candidate_pipeline.rs</code></td>
+<td>パイプライン全体の構成</td>
+</tr>
+<tr>
+<td><code>home-mixer/scorers/phoenix_scorer.rs</code></td>
+<td>AI予測スコアの取得</td>
+</tr>
+<tr>
+<td><code>home-mixer/scorers/weighted_scorer.rs</code></td>
+<td>重み付けスコア計算</td>
+</tr>
+<tr>
+<td><code>home-mixer/scorers/author_diversity_scorer.rs</code></td>
+<td>著者多様性の減衰</td>
+</tr>
+<tr>
+<td><code>home-mixer/scorers/oon_scorer.rs</code></td>
+<td>Out-of-Network調整</td>
+</tr>
+<tr>
+<td><code>home-mixer/filters/*.rs</code></td>
+<td>各種フィルター</td>
+</tr>
+<tr>
+<td><code>phoenix/grok.py</code></td>
+<td>Grok Transformerの実装</td>
+</tr>
+<tr>
+<td><code>phoenix/recsys_model.py</code></td>
+<td>ランキングモデル</td>
+</tr>
+<tr>
+<td><code>phoenix/recsys_retrieval_model.py</code></td>
+<td>Two-Tower検索モデル</td>
+</tr>
+<tr>
+<td><code>thunder/thunder_service.rs</code></td>
+<td>In-Network投稿の取得</td>
+</tr>
+</tbody>
+</table>
+</body>
+</html>
